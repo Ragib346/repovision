@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "repovision"
+version = "1.0.0"
+description = "AI & Cybersecurity-powered CLI tool that analyzes codebase AST, security risks, and UI display to generate verified README.md files."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["typer", "rich", "google-genai", "httpx", "playwright", "pillow", "python-dotenv"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0.0"]
+
+[project.scripts]
+repovision = "repovision.main:app"

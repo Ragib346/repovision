@@ -2,6 +2,8 @@ import ast
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Set
+
+from repovision.parsers import EXTENSION_MAP, extract_symbols_from_source
 from repovision.security import SecurityFinding, check_sensitive_files, scan_and_redact
 
 IGNORED_DIRS: Set[str] = {
@@ -10,8 +12,8 @@ IGNORED_DIRS: Set[str] = {
     ".repovision_temp", "target", "bin", "obj", "coverage", ".pytest_cache",
 }
 ALLOWED_EXTENSIONS: Set[str] = {
-    ".py", ".js", ".ts", ".jsx", ".tsx", ".html", ".css", ".scss",
-    ".java", ".c", ".cpp", ".h", ".cs", ".go", ".rs", ".php", ".rb",
+    ".py", ".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs", ".html", ".css", ".scss",
+    ".java", ".c", ".cpp", ".cc", ".h", ".hpp", ".cs", ".go", ".rs", ".php", ".rb",
     ".dart", ".kt", ".swift", ".sql", ".sh", ".bat", ".ps1",
     ".json", ".toml", ".yaml", ".yml", ".xml", ".md",
 }
@@ -28,6 +30,7 @@ PRIORITY_FILENAMES: Set[str] = {
 MAX_FILE_CHARS = 9000
 MAX_TOTAL_CHARS = 65000
 
+
 @dataclass
 class ScanResult:
     project_name: str
@@ -37,6 +40,7 @@ class ScanResult:
     all_rel_paths: Set[str] = field(default_factory=set)
     security_findings: List[SecurityFinding] = field(default_factory=list)
     total_files_scanned: int = 0
+
 
 def extract_python_ast_summary(source: str) -> str:
     """Extracts imports, classes, and function signatures using Python AST."""
@@ -65,8 +69,25 @@ def extract_python_ast_summary(source: str) -> str:
         parts.append("Functions: " + "; ".join(funcs))
     return " | ".join(parts)
 
+
+def extract_multilang_summary(source: str, rel_path: str) -> str:
+    """Extracts classes, functions, and API routes for non-Python languages."""
+    symbols = extract_symbols_from_source(source, rel_path)
+    parts = []
+    if symbols.classes:
+        parts.append("Types/Classes: " + ", ".join(symbols.classes[:12]))
+    if symbols.functions:
+        parts.append("Functions: " + ", ".join(symbols.functions[:15]))
+    if symbols.routes:
+        parts.append("Routes: " + ", ".join(symbols.routes[:12]))
+    if not parts:
+        return ""
+    return f"[{symbols.language.upper()}] " + " | ".join(parts)
+
+
 def build_directory_tree(root_dir: Path, max_depth: int = 3) -> str:
     lines: List[str] = [f"{root_dir.name}/"]
+
     def _walk(current_path: Path, prefix: str, depth: int) -> None:
         if depth > max_depth:
             return
@@ -77,18 +98,23 @@ def build_directory_tree(root_dir: Path, max_depth: int = 3) -> str:
             )
         except PermissionError:
             return
-        for idx, entry in enumerate(entries[:40]):
-            connector = "??? " if idx == len(entries[:40]) - 1 else "??? "
+        limited = entries[:40]
+        for idx, entry in enumerate(limited):
+            is_last = idx == len(limited) - 1
+            connector = "└── " if is_last else "├── "
             display_name = f"{entry.name}/" if entry.is_dir() else entry.name
             lines.append(f"{prefix}{connector}{display_name}")
             if entry.is_dir():
-                extension = "    " if idx == len(entries[:40]) - 1 else "?   "
+                extension = "    " if is_last else "│   "
                 _walk(entry, prefix + extension, depth + 1)
+
     _walk(root_dir, "", 1)
     return "\n".join(lines)
 
+
 def collect_project_files(root_dir: Path) -> List[Path]:
     collected: List[Path] = []
+
     def _traverse(current: Path) -> None:
         try:
             for item in current.iterdir():
@@ -99,8 +125,10 @@ def collect_project_files(root_dir: Path) -> List[Path]:
                     collected.append(item)
         except PermissionError:
             pass
+
     _traverse(root_dir)
     return collected
+
 
 def scan_repository(target_path: str = ".") -> ScanResult:
     root_dir = Path(target_path).resolve()
@@ -130,8 +158,13 @@ def scan_repository(target_path: str = ".") -> ScanResult:
         redacted_text, file_findings = scan_and_redact(raw_text, rel_path)
         security_findings.extend(file_findings)
 
-        if file_path.suffix.lower() == ".py":
+        ext = file_path.suffix.lower()
+        if ext == ".py":
             summary = extract_python_ast_summary(redacted_text)
+            if summary:
+                ast_summaries[rel_path] = summary
+        elif ext in EXTENSION_MAP:
+            summary = extract_multilang_summary(redacted_text, rel_path)
             if summary:
                 ast_summaries[rel_path] = summary
 
